@@ -9,3 +9,6 @@ dist/
 .DS_Store
 .omp-handoff.snapshot.txt
 .agentkit/
+
+# Full-resolution source documents (large); the web copy lives in frontend/public/files
+docs/*.pdf
