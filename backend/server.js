@@ -1,42 +1,43 @@
 const express = require('express');
-const bodyParser = require('body-parser');
 const cors = require('cors');
 const mongoose = require('mongoose');
-
 require('dotenv').config();
+const { getSecret, issueToken, checkPassword, requireAdmin } = require('./middleware/admin-auth');
 
+getSecret(); // Fail at startup if admin tokens cannot be signed.
 const app = express();
-const port = process.env.PORT || 5000;
-
 app.use(cors());
-app.use(bodyParser.json());
+app.use(express.json({ limit: '1mb' }));
 
-const uri = process.env.ATLAS_URI || "mongodb://localhost:27017/company_db";
-mongoose.connect(uri, { useNewUrlParser: true, useUnifiedTopology: true });
-const connection = mongoose.connection;
-connection.once('open', () => {
-  console.log("MongoDB database connection established successfully");
-})
+app.post('/auth/login', (req, res) => {
+  const { email, password } = req.body || {};
+  if (!checkPassword(email, password)) return res.status(401).json({ error: 'Invalid credentials' });
+  res.json({ token: issueToken(), user: { email: process.env.ADMIN_EMAIL } });
+});
+app.post('/auth/signup', (_req, res) => res.status(403).json({ error: 'Đăng ký tài khoản đã bị tắt. Vui lòng liên hệ quản trị viên.' }));
+app.get('/auth/me', requireAdmin, (_req, res) => res.json({ email: process.env.ADMIN_EMAIL }));
 
-const projectsRouter = require('./routes/projects');
-const servicesRouter = require('./routes/services');
-const certificatesRouter = require('./routes/certificates');
-const contentsRouter = require('./routes/contents');
+app.use('/projects', require('./routes/projects'));
+app.use('/posts', require('./routes/posts'));
+app.use('/services', require('./routes/services'));
+app.use('/settings', require('./routes/settings'));
+app.use('/contact-inquiries', require('./routes/contact-inquiries'));
+app.use('/uploads', require('./routes/uploads'));
 
-app.use('/projects', projectsRouter);
-app.use('/services', servicesRouter);
-app.use('/certificates', certificatesRouter);
-app.use('/contents', contentsRouter);
-
-app.post('/login', (req, res) => {
-  const { password } = req.body;
-  if (password === (process.env.ADMIN_PASSWORD || 'password')) {
-    res.json({ success: true });
-  } else {
-    res.json({ success: false });
+app.use((error, _req, res, _next) => {
+  if (error instanceof mongoose.Error.ValidationError || error instanceof mongoose.Error.CastError ||
+      error instanceof SyntaxError && error.status === 400 || error.message.startsWith('Invalid ') ||
+      error.message.startsWith('Missing ') || error.message.startsWith('Unknown ')) {
+    return res.status(400).json({ error: error.message });
   }
+  console.error(error);
+  res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(port, () => {
-    console.log(`Server is running on port: ${port}`);
-});
+const uri = process.env.ATLAS_URI || 'mongodb://localhost:27017/company_db';
+if (require.main === module) {
+  mongoose.connect(uri).then(() => {
+    app.listen(process.env.PORT || 5000, () => console.log(`Server running on port ${process.env.PORT || 5000}`));
+  }).catch(error => { console.error('MongoDB connection failed:', error); process.exitCode = 1; });
+}
+module.exports = app;
